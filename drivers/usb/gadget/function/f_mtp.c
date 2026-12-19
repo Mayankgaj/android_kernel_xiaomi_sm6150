@@ -33,6 +33,7 @@
 #include <linux/file.h>
 #include <linux/device.h>
 #include <linux/miscdevice.h>
+#include <linux/mutex.h>
 #include <linux/ipc_logging.h>
 
 #include <linux/usb.h>
@@ -391,6 +392,8 @@ struct mtp_instance {
 	char mtp_ext_compat_id[16];
 	struct usb_os_desc mtp_os_desc;
 };
+
+static DEFINE_MUTEX(mtp_device_lock);
 
 /* temporary variable used between mtp_open() and mtp_gadget_bind() */
 static struct mtp_dev *_mtp_dev;
@@ -1724,22 +1727,34 @@ err1:
 
 static int mtp_setup_configfs(struct mtp_instance *fi_mtp)
 {
-	return __mtp_setup(fi_mtp);
-}
+	int ret = -EBUSY;
 
+	mutex_lock(&mtp_device_lock);
+	/* All MTP instances share the same miscdevice and backing device. */
+	if (!_mtp_dev)
+		ret = __mtp_setup(fi_mtp);
+	mutex_unlock(&mtp_device_lock);
+
+	return ret;
+}
 
 static void mtp_cleanup(void)
 {
-	struct mtp_dev *dev = _mtp_dev;
+	struct mtp_dev *dev;
 
+	mutex_lock(&mtp_device_lock);
+	dev = _mtp_dev;
 	if (!dev)
-		return;
+		goto out_unlock;
 
 	mtp_debugfs_remove();
 	misc_deregister(&mtp_device);
 	destroy_workqueue(dev->wq);
 	_mtp_dev = NULL;
 	kfree(dev);
+
+out_unlock:
+	mutex_unlock(&mtp_device_lock);
 }
 
 static struct mtp_instance *to_mtp_instance(struct config_item *item)
