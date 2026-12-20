@@ -20,6 +20,9 @@
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/etherdevice.h>
+#include <linux/jhash.h>
+
+#include <asm/unaligned.h>
 
 #include <linux/atomic.h>
 
@@ -758,6 +761,57 @@ static inline bool can_support_rndis(struct usb_configuration *c)
 
 /* ethernet function driver setup/binding */
 
+static const char *rndis_gadget_serial(struct usb_composite_dev *cdev)
+{
+	struct usb_gadget_string_container *container;
+	struct usb_gadget_strings **table;
+	const struct usb_string *string;
+	u8 serial_id = cdev->desc.iSerialNumber;
+
+	if (!serial_id)
+		return NULL;
+
+	/* Configfs attaches the device strings before binding the functions. */
+	list_for_each_entry(container, &cdev->gstrings, list) {
+		for (table = (struct usb_gadget_strings **)container->stash;
+		     *table; table++) {
+			for (string = (*table)->strings; string->s; string++) {
+				if (string->id == serial_id && *string->s)
+					return string->s;
+			}
+		}
+	}
+
+	return NULL;
+}
+
+static void rndis_set_stable_addrs(struct usb_composite_dev *cdev,
+				   struct net_device *net)
+{
+	const char *serial = rndis_gadget_serial(cdev);
+	char addr[3 * ETH_ALEN];
+	u8 mac[ETH_ALEN];
+	size_t len;
+	u32 prefix;
+
+	if (!serial)
+		return;
+
+	len = strlen(serial);
+	prefix = jhash(serial, len, 1);
+	/* Use local unicast addresses and reserve one bit for the host. */
+	mac[0] = (prefix & 0xfc) | 0x02;
+	mac[1] = (prefix >> 8) & 0xfe;
+	put_unaligned_be32(jhash(serial, len, 0), mac + 2);
+
+	snprintf(addr, sizeof(addr), "%pM", mac);
+	gether_set_dev_addr(net, addr);
+
+	mac[1] |= 0x01;
+	snprintf(addr, sizeof(addr), "%pM", mac);
+	gether_set_host_addr(net, addr);
+}
+
 static int
 rndis_bind(struct usb_configuration *c, struct usb_function *f)
 {
@@ -802,6 +856,7 @@ rndis_bind(struct usb_configuration *c, struct usb_function *f)
 			mutex_unlock(&rndis_opts->lock);
 			goto error;
 		}
+		rndis_set_stable_addrs(cdev, rndis_opts->net);
 		gether_set_gadget(rndis_opts->net, cdev->gadget);
 		status = gether_register_netdev(rndis_opts->net);
 		mutex_unlock(&rndis_opts->lock);
