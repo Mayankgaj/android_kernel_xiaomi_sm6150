@@ -790,6 +790,12 @@ int exfat_create_upcase_table(struct super_block *sb)
 
 			tbl_clu  = le32_to_cpu(ep->dentry.upcase.start_clu);
 			tbl_size = le64_to_cpu(ep->dentry.upcase.size);
+			if (!tbl_size) {
+				brelse(bh);
+				exfat_fs_error(sb,
+					       "empty upcase table. Please run fsck");
+				goto load_default;
+			}
 
 			sector = exfat_cluster_to_sector(sbi, tbl_clu);
 			num_sectors = ((tbl_size - 1) >> blksize_bits) + 1;
@@ -807,6 +813,8 @@ int exfat_create_upcase_table(struct super_block *sb)
 		if (exfat_get_next_cluster(sb, &(clu.dir)))
 			return -EIO;
 	}
+
+	exfat_fs_error(sb, "no upcase table entry. Please run fsck");
 
 load_default:
 	/* load default upcase table */
