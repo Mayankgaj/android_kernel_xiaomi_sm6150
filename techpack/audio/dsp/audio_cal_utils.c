@@ -16,6 +16,7 @@
 #include <linux/miscdevice.h>
 #include <linux/uaccess.h>
 #include <linux/mutex.h>
+#include <linux/dma-buf.h>
 #include <dsp/audio_cal_utils.h>
 
 struct mutex cal_lock;
@@ -736,13 +737,23 @@ done:
 
 
 
-static int realloc_memory(struct cal_block_data *cal_block)
+static int realloc_memory(struct cal_block_data *cal_block,
+				int new_fd)
 {
 	int ret = 0;
 
-	msm_audio_ion_free(cal_block->map_data.dma_buf);
+	if (cal_block->map_data.dma_buf) {
+		ret = msm_audio_ion_free(cal_block->map_data.dma_buf);
+		if (ret < 0)
+			return ret;
+	}
+
 	cal_block->map_data.dma_buf = NULL;
 	cal_block->cal_data.size = 0;
+	cal_block->cal_data.kvaddr = NULL;
+	cal_block->cal_data.paddr = 0;
+	cal_block->map_data.map_size = 0;
+	cal_block->map_data.ion_map_handle = new_fd;
 
 	ret = cal_block_ion_alloc(cal_block);
 	if (ret < 0)
@@ -858,10 +869,33 @@ int cal_utils_alloc_cal(size_t data_size, void *data,
 	cal_block = get_matching_cal_block(cal_type,
 		data);
 	if (cal_block != NULL) {
+		struct dma_buf *incoming;
+
+		incoming = dma_buf_get(alloc_data->cal_data.mem_handle);
+		if (IS_ERR(incoming)) {
+			ret = PTR_ERR(incoming);
+			pr_err("violet-cal: type=%d buf=%d old_fd=%d new_fd=%d invalid=%d\n",
+				cal_type->info.reg.cal_type,
+				cal_block->buffer_number,
+				cal_block->map_data.ion_map_handle,
+				alloc_data->cal_data.mem_handle, ret);
+			goto err;
+		}
+
+		pr_info("violet-cal: type=%d buf=%d old_fd=%d new_fd=%d same_buf=%d\n",
+			cal_type->info.reg.cal_type,
+			cal_block->buffer_number,
+			cal_block->map_data.ion_map_handle,
+			alloc_data->cal_data.mem_handle,
+			incoming == cal_block->map_data.dma_buf);
+
+		dma_buf_put(incoming);
+
 		ret = unmap_memory(cal_type, cal_block);
 		if (ret < 0)
 			goto err;
-		ret = realloc_memory(cal_block);
+		ret = realloc_memory(cal_block,
+			alloc_data->cal_data.mem_handle);
 		if (ret < 0)
 			goto err;
 	} else {

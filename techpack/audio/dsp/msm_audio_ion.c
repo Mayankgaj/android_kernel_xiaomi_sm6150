@@ -500,7 +500,9 @@ int msm_audio_ion_import(struct dma_buf **dma_buf, int fd,
 	*dma_buf = dma_buf_get(fd);
 	pr_debug("%s: dma_buf =%pK, fd=%d\n", __func__, *dma_buf, fd);
 	if (IS_ERR_OR_NULL((void *)(*dma_buf))) {
-		pr_err("%s: dma_buf_get failed\n", __func__);
+		pr_err("%s: dma_buf_get failed, fd=%d, err=%ld\n",
+			__func__, fd,
+			IS_ERR(*dma_buf) ? PTR_ERR(*dma_buf) : -EINVAL);
 		rc = -EINVAL;
 		goto err;
 	}
